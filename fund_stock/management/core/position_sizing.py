@@ -1,20 +1,22 @@
 """
 部位管理與資金配重模組 (Position Sizing & Capital Allocation Module)
 
-核心實戰防衛規則 (熊市 0/1 開關法則):
-1. 常規市場 (0050自歷史高點回撤 < 20%):
+核心實戰防衛規則 (mk_kama_mean 0/1 開關法則，奧坎剃刀架構):
+1. 動能健康 (mk_kama_mean > 0.98):
    => 進場 100% 滿倉，不預設立場預設減倉。
-2. 技術性熊市 (0050自歷史高點回撤 >= 20%):
-   => 觸發熊市開關，0% 倉位 (暫停交易 / 持倉無條件砍倉清空保留 100% 現金防禦)。
+2. 動能轉弱 / 空頭震盪 (mk_kama_mean <= 0.98):
+   => 觸發環境風控開關，0% 倉位 (暫停交易，保留 100% 現金防禦)。
 
 _0050data 參數說明:
-    pandas Series，內容為 0050 已調整收盤價（不含除權息斷層），
-    來源：market_data/data/market.csv欄位。
+    pandas Series，內容為 0050 已調整收盤價，僅保留作為報表參考資訊，
+    不再作為進出場開關，以免在 -20% 附近反覆橫跳或長期空手。
 """
 
 import pandas as pd
 from pathlib import Path
 import config
+
+KAMA_BULL_THRESHOLD = 0.98
 
 # ── 0050 資料載入工具 ─────────────────────────────────────
 try: 
@@ -51,13 +53,11 @@ def _return(_0050data):
 
 def get_position_scale(mk_val, _0050data=None):
     """
-    根據 0050 技術性熊市指標回傳股票進場資金配置比例 (pos_scale)
+    根據全市場 KAMA 均溫 (market_kama_mean) 回傳股票進場資金配置比例 (pos_scale)
     回傳值: float (1.00 或 0.00)
     """
-    if _return(_0050data) <= -0.20:
-        return 0.0
-    else:
-        return 1.0
+    mk_val = float(mk_val) if mk_val is not None else 1.01
+    return 1.0 if mk_val > KAMA_BULL_THRESHOLD else 0.0
 
 
 def get_market_regime(mk_val, _0050data=None):
@@ -65,32 +65,20 @@ def get_market_regime(mk_val, _0050data=None):
     取得結構化大盤多空環境與進場配給資訊
     """
     mk_val = float(mk_val) if mk_val is not None else 1.01
-    is_bull = mk_val > 0.98
-    bear_market = _return(_0050data) <= -0.20
+    is_bull = mk_val > KAMA_BULL_THRESHOLD
+    bear_market = not is_bull
     _0050_return = f"{_return(_0050data) * 100:.2f}%"
 
     if bear_market:
         pos_scale = 0.00
-        regime_label = "技術性熊市"
-        action_text = "暫停交易 (0050高點回撤20%)"
+        regime_label = f"動能轉弱 (mk_kama_mean <= {KAMA_BULL_THRESHOLD:.2f})"
+        action_text = "暫停交易"
     else:
         pos_scale = 1.00
-        regime_label = "常規市場"
-        action_text = "100% 滿倉入場"
-        is_bull = True
+        regime_label = f"動能健康 (mk_kama_mean > {KAMA_BULL_THRESHOLD:.2f})"
+        action_text = "滿倉入場"
 
     cash_ratio = 1.00 - pos_scale
-
-    return {
-        'mk_val': mk_val,
-        'is_bull': is_bull,
-        'bear_market': bear_market,
-        'position_scale': pos_scale,
-        'cash_ratio': cash_ratio,
-        'regime_label': regime_label,
-        'action_text': action_text,
-        '_0050_return': _0050_return
-    }
 
     return {
         'mk_val': mk_val,
@@ -110,18 +98,13 @@ def format_allocation_report(mk_val=None, _0050data=None):
     """
     info = get_market_regime(mk_val, _0050data)
     
-    pos_pct = f"{info['position_scale'] * 100:.0f}%"
-    cash_pct = f"{info['cash_ratio'] * 100:.0f}%"
-    
     lines = [
         "==========================================================================",
         "   [POSITION SIZING] 資金配重與防禦指示 (Capital Allocation Report)",
         "==========================================================================",
-        f" * 科技市場 Kama 均溫 : {info['mk_val']:.4f} (僅參考)",
-        f" * 當前0050環境 : {info['regime_label']} (報酬/回撤 : {info['_0050_return']})",
-        f" * 具體操作建議 : {info['action_text']}",
-        #f" * 目標股票持倉比例 : {pos_pct}",
-        #f" * 建議預留現金比例 : {cash_pct}"
+        f" * 全市場 mk_kama_mean : {info['mk_val']:.4f} (門檻 > {KAMA_BULL_THRESHOLD:.2f})",
+        f" * 當前環境判定        : {info['regime_label']} (0050高點回撤參考: {info['_0050_return']})",
+        f" * 具體操作建議        : {info['action_text']}",
         "==========================================================================\n",
     ]  
     return "\n".join(lines)

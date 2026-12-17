@@ -4,11 +4,10 @@
 2.營收
 
 二、風控
-1.熊市(全清倉)
+1.mk_kama_mean 開關 (mk_kama_mean <= 0.98 月初空手 0% 倉位，僅作入場過濾)
 2.微觀個股移動停損 (高點回撤 20% 全清倉)
 3.宏觀帳戶高點移動停損 (總資產自高點跌 10% 全清倉)
 4.宏觀帳戶%數停利 (總資產獲利達 10% 砍 1/4 入袋)
-5.入場白名單kama_mean控制部位
 
 三、撮合紀律
 1.實務開盤進場：固定於訊號產生次日開盤價 (Next-Day Open) 買進，第20日收盤賣出，徹底對齊實盤下單情境。
@@ -477,16 +476,7 @@ def backtester(
                 peak_virtual_total = day_total
             current_drawdown = (day_total / peak_virtual_total) - 1.0
 
-            # 熊市風控判斷 (若持倉中遭遇技術性熊市，排定次日開盤無條件清倉)
-            if use_bear_market and not portfolio_liquidated_this_month and not pending_bear_stop:
-                if today_date is not None:
-                    _0050_sub = _0050_series[_0050_series.index <= today_date]
-                    if not _0050_sub.empty:
-                        dd_0050 = _0050_sub.iloc[-1] / _0050_sub.max() - 1.0
-                        if dd_0050 <= -0.20:
-                            pending_bear_stop = True
-
-            # 宏觀條件檢查
+            # 宏觀條件檢查（盤中下檔交由宏觀/微觀移動停損防守，不再以 0050 -20% 強制清倉）
             if not portfolio_liquidated_this_month and not pending_macro_stop and not pending_bear_stop:
                 if current_drawdown <= -MACRO_STOP_LOSS:
                     pending_macro_stop = True
@@ -699,7 +689,7 @@ def backtester(
         print(f"微觀{STOCK_TRAILING_STOP*100:.0f}%高點移動全砍次數: {stop_loss_count} 次")
         print(f"宏觀停損觸發:      {macro_stop_count} 次")
         print(f"宏觀停利觸發:      {macro_trim_count} 次")
-        print(f"技術性熊市觸發:    {bear_count} 次 (進場避開 {bear_entry_count} 次 / 持倉清倉 {bear_stop_count} 次)")
+        print(f"mk_kama_mean 開關觸發: {bear_count} 次")
         print("=" * 80)
 
 

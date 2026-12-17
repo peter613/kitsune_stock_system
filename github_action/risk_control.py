@@ -76,32 +76,6 @@ def send_risk_notify(message: str) -> bool:
     return success
 
 
-def get_0050_bear_market_info():
-    """
-    100% 線上獲取 0050 近 1 年（約 252 交易日）還原收盤價走勢，計算距離 1 年最高點回撤。
-    純線上雲端抓取（支援 yfinance 與 Yahoo Finance API），完全不依賴本地 etf.csv。
-    返回: (cur_price, peak_price, drawdown_pct)
-    """
-    # 直連 Yahoo Finance Chart API 獲取精確還原股價 (adjclose)
-    try:
-        url = 'https://query1.finance.yahoo.com/v8/finance/chart/0050.TW?range=1y&interval=1d'
-        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
-        r = requests.get(url, headers=headers, timeout=10)
-        if r.status_code == 200:
-            d = r.json()['chart']['result'][0]
-            closes = d['indicators']['adjclose'][0]['adjclose']
-            df_s = pd.Series(closes).dropna()
-            if len(df_s) >= 20:
-                cur = float(df_s.iloc[-1])
-                peak = float(df_s.max())
-                dd = (cur / peak - 1.0) * 100
-                return cur, peak, dd
-    except Exception as e:
-        print(f"[WARN] Yahoo Chart API 線上讀取 0050 異常: {e}")
-
-    return None, None, None
-
-
 def run_risk_monitor():
     print("[INFO] Starting Risk Control Evaluation...")
 
@@ -303,7 +277,8 @@ def run_risk_monitor():
             })
 
     # ──────────────────────────────────────────────────────────────────────────
-    # 四大風控優先權判定 (宏觀熊市熔斷 / 宏觀帳戶停損 / 微觀個股停損 / 宏觀停利)
+    # 三大盤中風控優先權判定 (宏觀帳戶停損 / 微觀個股停損 / 宏觀停利)
+    # 註：mk_kama_mean 開關僅於月初進場把關，持倉期間不進行熊市/KAMA 強制清倉
     # ──────────────────────────────────────────────────────────────────────────
     report_sections = []
     action_type = None
@@ -319,22 +294,13 @@ def run_risk_monitor():
         report_sections.append("\n".join(sec_lines))
         action_type = "PRICE_MISSING_WARNING"
 
-    # 優先權 0：宏觀大盤技術性熊市熔斷 (0050 近 1 年自高點回撤達 -20.0%)
-    etf_cur, etf_peak, etf_dd = get_0050_bear_market_info()
-    if etf_dd is not None:
-        print(f"[INFO] 0050 大盤狀態: 現價 {etf_cur:.2f} | 1年最高 {etf_peak:.2f} | 回撤 {etf_dd:.2f}%")
-        if etf_dd <= -20.0:
-            report_sections.append("技術性熊市(0050回撤-20%)\n**全面清倉**")
-            action_type = "BEAR_MARKET_STOPLOSS"
-
     # 優先權 1：宏觀帳戶高點移動停損 (總資產/單位淨值自高點跌 10% 全清倉)
-    # 若已觸發熊市清倉，則無需重複判定
-    if action_type != "BEAR_MARKET_STOPLOSS" and macro_drawdown <= -10.0:
+    if macro_drawdown <= -10.0:
         report_sections.append("宏觀帳戶移動停損 (門檻 -10.0%)\n**全面清倉**")
         action_type = "MACRO_STOPLOSS"
 
-    # 優先權 2~3：若無全面清倉 (非熊市且非帳戶大停損)，微觀個股停損與宏觀停利合併通報
-    if action_type not in ("BEAR_MARKET_STOPLOSS", "MACRO_STOPLOSS"):
+    # 優先權 2~3：若無全面清倉，微觀個股停損與宏觀停利合併通報
+    if action_type != "MACRO_STOPLOSS":
         # 微觀個股移動停損 (高點回撤 20% 全清倉防地雷)
         if stage2_stocks:
             sec = ["微觀個股移動停損 (門檻 -20.0%)"]
