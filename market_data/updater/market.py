@@ -39,19 +39,23 @@ HEADERS_TPEX = {
 # ==========================================
 # 共通共用函式
 # ==========================================
-def retry_crwler(url, headers, timeout=10, max_retries=2, sleep_range=(2, 5)):
+def retry_crwler(url, headers, timeout=(10, 30), max_retries=3, sleep_range=(2, 5)):
     for attempt in range(max_retries):
         try:
+            # 只有非第一次失敗後的重試，或每次請求前做微幅隨機延遲
             time.sleep(random.uniform(*sleep_range))
             res = session.get(url, headers=headers, timeout=timeout, verify=False)
-            res.raise_for_status() 
+            res.raise_for_status()
             return res
         except Exception as e:
             if attempt == max_retries - 1:
                 print(f"連線重試 {max_retries} 次均失敗: {e}")
                 return None
-            print(f"  > 遭遇連線異常，5 秒後進行重試 ({attempt+2}/{max_retries})...")
-            time.sleep(5)
+            
+            # 指數退避：第 1 次失敗等約 10s -> 20s (+ 隨機 1~3s 抖動)
+            wait_time = 10 * (2 ** attempt) 
+            print(f"  > 遭遇連線異常，{wait_time:.1f} 秒後進行重試 ({attempt+2}/{max_retries})...")
+            time.sleep(wait_time)
     return None
 
 # ==========================================
