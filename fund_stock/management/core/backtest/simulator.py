@@ -96,6 +96,10 @@ def export_full_trade_log(test_df, filename, select_rank, model=None):
         ret_series = group[ret_col].fillna(0.0)
         monthly_avg = ret_series.mean() * 100
 
+        # 若無風控/未避開的原始 20 日報酬平均（供空手月份對照「若進場賺賠多少」）
+        raw_ret_series = group['return_20d'].fillna(0.0) if 'return_20d' in group.columns else ret_series
+        raw_monthly_avg = raw_ret_series.mean() * 100
+
         for idx_in_df, row in group.iterrows():
             stock_shap = pick_shap_map[idx_in_df]
 
@@ -104,17 +108,22 @@ def export_full_trade_log(test_df, filename, select_rank, model=None):
             reason_str = " | ".join(reasons)
 
             val_ret = row[ret_col] if pd.notna(row[ret_col]) else 0.0
+            raw_val_ret = row['return_20d'] if ('return_20d' in row and pd.notna(row['return_20d'])) else val_ret
+            mk_val_row = round(float(row['market_kama_mean']), 4) if 'market_kama_mean' in row and pd.notna(row['market_kama_mean']) else 'N/A'
+
             all_trade_records.append({
                 '換股日期': date.date(),
-                '當月組合平均報酬%': round(monthly_avg, 2),
+                '組合報酬%': round(monthly_avg, 2),
+                '若進場報酬%': round(raw_monthly_avg, 2),
+                'mk_kama_mean': mk_val_row,
                 '排名': row['rank'],
-                '股票代碼': row['id'],
-                '股票名稱': row['name'],
-                '預測分數': round(row['predict_score'], 4),
-                '選股主因 (Feature:Contribution)': reason_str,
-                '該股當月報酬%': round(val_ret * 100, 2),
-                '成交量': round(row['volume'], 2) if 'volume' in row else 'N/A',
-                # 'MOM': round(row['mom'], 2) if 'mom' in row else 'N/A',
+                '代碼': row['id'],
+                '名稱': row['name'],
+                '分數': round(row['predict_score'], 4),
+                '個股報酬%': round(val_ret * 100, 2),
+                '若進場個股%': round(raw_val_ret * 100, 2),
+                '成交量': round(row['volume'], 0) if 'volume' in row and pd.notna(row['volume']) else 'N/A',
+                '選股主因': reason_str,
             })
 
     full_log_df = pd.DataFrame(all_trade_records)
@@ -299,6 +308,18 @@ def backtester(
                 bear_entry_count += 1
                 bear_count += 1
                 test_df.loc[top_picks.index, 'simulated_return'] = 0.0
+                # 若最新一期尚未滿 20 個交易日導致 return_20d 為 NaN，改以 market_df 計算截至最新收盤日的試算報酬
+                for idx in top_picks.index:
+                    if 'return_20d' in test_df.columns and pd.isna(test_df.at[idx, 'return_20d']):
+                        s_id = str(test_df.loc[idx, 'id']).replace('.0', '').zfill(4)
+                        try:
+                            f_data = market_df.loc[s_id].loc[date:]
+                            if len(f_data) > delay_days + 1:
+                                entry_p = f_data.iloc[delay_days + 1]['open']
+                                last_p = f_data.iloc[min(delay_days + 20, len(f_data) - 1)]['close']
+                                test_df.at[idx, 'return_20d'] = (last_p / entry_p) - 1.0
+                        except Exception:
+                            pass
                 monthly_results.append({
                     'date'        : date,
                     'month_return': 0.0,
